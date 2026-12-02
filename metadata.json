@@ -1,0 +1,6 @@
+{
+  "name": "MOIL AI Mining Intelligence Platform",
+  "description": "Enterprise AI-driven mining decision support system for manganese reserve estimation, satellite exploration intelligence, production shortfall forecasting, explainable root cause analysis, equipment predictive maintenance, and operational optimization.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
