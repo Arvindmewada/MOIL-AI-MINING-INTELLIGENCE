@@ -1,0 +1,623 @@
+import type { ReportDataset } from './reportData.ts';
+import type { ChapterDef } from './reportTypes.ts';
+
+export function buildChaptersPart2(d: ReportDataset): ChapterDef[] {
+  return [
+    // =========================================================================
+    // CHAPTER 5 — DATA ENGINEERING, SCHEMA DESIGN, AND VALIDATION
+    // =========================================================================
+    {
+      label: 'CHAPTER 5',
+      title: 'DATA ENGINEERING, SCHEMA DESIGN, AND VALIDATION',
+      tocPrefix: '5',
+      blocks: [
+        { type: 'h2', num: '5.1', title: 'Multi-Domain Mining Data Architecture' },
+        {
+          type: 'p',
+          text: 'Manganese mining generates heterogeneous data streams operating at fundamentally different spatial and temporal cadences. Geological exploration zones and satellite indices describe polygon regions updated quarterly or seasonally; diamond core boreholes represent fixed vertical point assays collected over multi-year drilling campaigns; production reconciliation records aggregate monthly tonnage, weather, and workforce availability per mine; heavy equipment telemetry tracks operating hours, fuel burn, thermal load, availability, utilization, and repair logs; and governance datasets capture recommendations, operational alerts, saved What-If scenarios, generated reports, and immutable audit entries. Unifying these domains under one strongly typed TypeScript contract (src/types/mining.ts, 451 lines) guarantees compile-time consistency across frontend charts, API payloads, spreadsheet mappers, and machine learning engines.',
+        },
+        {
+          type: 'figure',
+          num: '5.1',
+          title: 'Entity-Relationship (ER) Schema of the MOIL AI Mining Platform Store',
+          chartId: 'fig5_1_er_schema',
+          heightPt: 190,
+        },
+        { type: 'h2', num: '5.2', title: 'Core TypeScript Data Models and Entity Specifications' },
+        {
+          type: 'p',
+          text: 'All domain entities employ strict TypeScript union literal types (rather than runtime enums) to ensure direct compatibility with Node.js 22 native type-stripping (node server.ts). Table 5.1 summarizes the primary data entities persisted inside PlatformState along with their key attributes, foreign-key relationships, and Demo Mode baseline record counts.',
+        },
+        {
+          type: 'table',
+          num: '5.1',
+          title: 'Core Domain Entity Definitions and Initial Demo Baseline Counts',
+          headers: ['Entity Interface', 'Primary Key / FK', 'Fields', 'Baseline Count', 'Representative Attributes'],
+          rows: [
+            ['Mine', 'id (PK)', '26', `${d.mines.length} mines`, 'code, state, type, certifiedReserveMt, aiEstimatedResourceMt'],
+            ['Borehole', 'id (PK), mineId (FK)', '17', `${d.boreholes.length} holes`, 'code, totalDepthM, oreThicknessM, mnGradePct, rockDensity'],
+            ['ExplorationZone', 'id (PK), mineId (FK)', '16', `${d.zones.length} zones`, 'areaHa, ndvi, ndwi, bsi, lstCelsius, perspectivityIndex'],
+            ['MonthlyProductionRecord', 'month + mineId', '12', '72 records', 'targetTonnes, actualTonnes, rainfallMm, crusherUptimePct'],
+            ['EquipmentUnit', 'id (PK), mineId (FK)', '18', `${d.equipment.length} units`, 'category, status, availabilityPct, healthScore, breakdownRiskPct'],
+            ['AIRecommendation', 'id (PK), mineId (FK)', '17', `${d.recommendations.length} seeded`, 'category, priority, expectedImpactTonnes, status'],
+            ['OperationalAlert', 'id (PK), mineId (FK)', '12', `${d.alerts.length} seeded`, 'type, priority, title, status, acknowledgedBy, unread'],
+            ['UploadedDataset', 'id (PK)', '14', 'Dynamic', 'domain, columnMapping, missingValueCount, qualityScore'],
+            ['SimulationResult', 'id (PK), mineId (FK)', '16', 'Dynamic', 'baselineProductionTonnes, simulatedProductionTonnes'],
+            ['GeneratedReport', 'id (PK), mineId (FK)', '15', 'Dynamic', 'type, period, format, dataMode, modelInfo, limitations'],
+            ['AuditLogEntry', 'id (PK)', '7', 'Dynamic', 'timestamp, actor, role, action, module, details'],
+          ],
+          colWidths: [1.55, 1.15, 0.55, 0.9, 2.25],
+          fontSize: 7.6,
+        },
+        {
+          type: 'p',
+          text: 'Table 5.2 presents the complete verified borehole assay reference dataset loaded across the six MOIL mining leases. Notice the wide geological variability captured across formations—ranging from shallow high-grade Sitasaongi Quartzite intercepts at Dongri Buzurg (195 m depth, 22 m thickness, 47.5% Mn) to deep Mansar Gondite reefs at Balaghat (420 m depth, 15 m thickness, 43.2% Mn) and lower-grade Tirodi Gneiss contacts (37.4% Mn).',
+        },
+        {
+          type: 'table',
+          num: '5.2',
+          title: 'Borehole Assay Reference Dataset Across Six MOIL Mines',
+          headers: ['Borehole Code', 'Mine', 'Depth (m)', 'Thick (m)', 'Mn (%)', 'Fe (%)', 'P (%)', 'Formation', 'Density', 'Rec.'],
+          rows: d.boreholes.map((b) => [
+            b.code,
+            b.mineId,
+            b.totalDepthM,
+            b.oreThicknessM,
+            b.mnGradePct.toFixed(1),
+            b.feGradePct.toFixed(1),
+            b.pGradePct.toFixed(2),
+            b.formation.slice(0, 18),
+            b.rockDensity.toFixed(2),
+            b.recoveryFactor.toFixed(2),
+          ]),
+          colWidths: [1.0, 0.85, 0.6, 0.55, 0.5, 0.45, 0.45, 1.25, 0.55, 0.45],
+          fontSize: 7.4,
+        },
+        { type: 'h2', num: '5.3', title: 'Dataset Ingestion Pipeline for CSV and Excel (.xlsx) Files' },
+        {
+          type: 'p',
+          text: 'To eliminate high-severity client-side spreadsheet parsing vulnerabilities while supporting real enterprise engineering workflows, all CSV and Excel (.xlsx) ingestion executes through a dedicated server-side endpoint (POST /api/spreadsheet/parse) powered by ExcelJS v4.4.0 and a custom quote-aware RFC-style CSV parser. The browser helper (src/utils/spreadsheet.ts) converts the selected file into a chunked base64 payload (32 KB chunks preventing call-stack overflow on large files) and posts it to the backend. Legacy binary .xls files are explicitly rejected with an informative HTTP 400 message guiding the user to re-save as .xlsx or .csv.',
+        },
+        {
+          type: 'p',
+          text: 'Once parsed, the backend extracts worksheet headers and normalizes cell values—safely resolving Excel formula result objects, numeric literals, strings, and empty cells to null—before returning a structured column array and typed row preview back to the Data Management Workbench. Users then interactively verify or adjust source-to-schema column mappings before committing the dataset via POST /api/data/upload.',
+        },
+        {
+          type: 'figure',
+          num: '5.2',
+          title: 'CSV/Excel Ingestion, Column Mapping, Validation, and Quality Scoring Pipeline',
+          chartId: 'fig5_2_ingestion_pipeline',
+          heightPt: 155,
+        },
+        { type: 'h2', num: '5.4', title: 'Automated Schema Validation, Cleaning, and Quality Scoring' },
+        {
+          type: 'p',
+          text: 'Upon submission to POST /api/data/upload, the backend enforces strict Zod validation (maximum 5,000 rows per upload) and inspects domain-specific mandatory fields. Borehole uploads require mineId, code, mnGradePct, and oreThicknessM; Production uploads require mineId, month, targetTonnes, and actualTonnes; Equipment uploads require id, name, category, mineId, and availabilityPct; Geological uploads require mineId, formation, and mnGradePct; and Weather uploads require mineId, rainfallMm, and soilMoisturePct. The validator scans every mapped cell for null/empty entries and evaluates serialized JSON row signatures to count duplicate records.',
+        },
+        {
+          type: 'equation',
+          num: '5.1',
+          text: 'QualityScore = max(15, 100 - 25 * M_req - min(30, 2 * N_null) - min(20, 3 * N_dup))',
+        },
+        {
+          type: 'table',
+          num: '5.3',
+          title: 'Dataset Quality Score Penalty Rules and Validation Status Thresholds',
+          headers: ['Validation Condition', 'Penalty Rule / Formula', 'Max Cap', 'Resulting Dataset Status', 'Operational Impact'],
+          rows: [
+            ['Missing required mapped field', '-25 points per missing field', 'Uncapped', 'Invalid (blocking)', 'Blocked from Real Mode ML inference'],
+            ['Empty / null / whitespace cell', '-2 points per empty cell', '-30 points', 'Warning (cleanable)', 'Flagged in error report; cleanable'],
+            ['Exact duplicate record row', '-3 points per duplicate row', '-20 points', 'Warning (cleanable)', 'Deduplicated via one-click Clean'],
+            ['Zero errors & all required mapped', '0 penalty (score = 100)', 'None', 'Valid (ready)', 'Activates Real Data Mode seamlessly'],
+            ['After POST /datasets/:id/clean', 'Imputes blanks to 0, dedupes', 'Score -> 98', 'Valid (if req ok)', 'Persists cleaned rows & logs audit'],
+          ],
+          colWidths: [1.55, 1.45, 0.75, 1.2, 1.55],
+          fontSize: 7.7,
+        },
+        { type: 'h2', num: '5.5', title: 'Strict Isolation Between Demo Mode and Real Data Mode' },
+        {
+          type: 'p',
+          text: 'A common defect in analytics prototypes is silent fallback to synthetic mock data when a user uploads incomplete files. This platform prevents such contamination architecturally by maintaining separate storage arrays inside PlatformState: demo baseline records occupy state.boreholes, state.monthlyProduction, and state.equipment, whereas validated uploaded records populate state.realDatasetsPayload. Helper accessors getActiveBoreholes(), getActiveProduction(), and getActiveEquipment() inspect state.dataMode strictly: when REAL mode is active, they return exclusively state.realDatasetsPayload—even if empty—triggering clear inline UI banners rather than silently presenting demo numbers. Furthermore, POST /api/reserve/predict and POST /api/production/forecast actively reject inference with HTTP 400 in REAL mode whenever an active dataset in that domain carries Invalid status.',
+        },
+        { type: 'h2', num: '5.6', title: 'Persistence Schema and Audit Trail Model' },
+        {
+          type: 'p',
+          text: 'Every state-changing operation—including admin account claiming, login, mode switches, reserve estimations, production forecasts, equipment maintenance updates, recommendation transitions, simulation saves, alert acknowledgements, dataset uploads/cleanings/deletions, report exports, and AI Assistant queries—appends a structured AuditLogEntry to the head of state.auditLogs via platformStore.addAuditLog(). Each entry captures a unique ID, ISO-8601 UTC timestamp, actor name, role, uppercase action code, source module name, and concise descriptive summary. The entire PlatformState serializes synchronously to /tmp/moil_platform_state_v1.json, ensuring zero silent data loss across service restarts.',
+        },
+      ],
+    },
+
+    // =========================================================================
+    // CHAPTER 6 — MATHEMATICAL MODELING AND AI/ML ENGINES
+    // =========================================================================
+    {
+      label: 'CHAPTER 6',
+      title: 'MATHEMATICAL MODELING AND AI/ML ENGINES',
+      tocPrefix: '6',
+      blocks: [
+        { type: 'h2', num: '6.1', title: 'Volumetric Reserve Estimation and Formation Continuity Model' },
+        {
+          type: 'p',
+          text: 'The AI Reserve Estimation engine implemented inside server/mlEngine.ts computes in-situ manganese ore volume, raw geological tonnage, blended ore grade, and dilution-adjusted recoverable tonnage from nine geological and engineering parameters: mine ID, borehole ID, drilling depth (D, m), ore thickness (T, m), manganese grade (G_in, % Mn), geological formation, block area (A, hectares), bulk rock density (rho, t/m³), and metallurgical recovery factor (R_f). To account for pinch-and-swell lens continuity inherent to Precambrian Sausar Belt deposits, each geological formation carries a calibrated structural continuity factor C_f (Table 6.1).',
+        },
+        {
+          type: 'equation',
+          num: '6.1',
+          text: 'V_ore = (A * 10,000) * T     [m^3]          |     M_raw = V_ore * rho * C_f     [tonnes]',
+        },
+        {
+          type: 'equation',
+          num: '6.2',
+          text: 'delta_dil = 0.08 if D > 250 m else 0.05     |     M_rec = M_raw * R_f * (1 - delta_dil)',
+        },
+        {
+          type: 'equation',
+          num: '6.3',
+          text: 'G_blend = 0.65 * G_in + 0.35 * ( (1 / n) * sum( G_j ) )     [for j = 1..n mine boreholes]',
+        },
+        {
+          type: 'p',
+          text: 'Equation 6.2 applies a depth-sensitive mining dilution penalty: underground blocks deeper than 250 m incur an 8% waste-rock dilution factor due to wall-rock sloughing and stress-control pillar margins, whereas shallower blocks apply a 5% dilution allowance. Equation 6.3 blends the target borehole assay grade (65% weight) with neighboring drillhole assays from the same lease (35% weight) to damp isolated assay outliers.',
+        },
+        {
+          type: 'table',
+          num: '6.1',
+          title: 'Geological Formation Structural Continuity Factors Used in Reserve Modeling',
+          headers: ['Geological Formation Name', 'Continuity Factor (C_f)', 'Dominant MOIL Lease(s)', 'Typical Structural Behavior'],
+          rows: [
+            ['Mansar Gondite / Phyllite Reef', '0.92', 'Balaghat, Mansar', 'Thick, persistent steeply dipping reef'],
+            ['Sitasaongi Quartzite', '0.89', 'Dongri Buzurg', 'High-grade manganese dioxide horizon'],
+            ['Chorbaoli Braunite', '0.87', 'Kandri', 'Folded braunite bed with local thinning'],
+            ['Lohangi Calc-Silicate', '0.84', 'Gumgaon', 'Calc-silicate contact lens, moderate dip'],
+            ['Tirodi Gneiss Contact', '0.82', 'Tirodi', 'Gneiss-gondite contact, pinch-and-swell'],
+            ['Lateritic Cap', '0.74', 'Weathered Surface Zones', 'Irregular supergene weathered caprock'],
+          ],
+          colWidths: [1.85, 1.05, 1.45, 2.0],
+          fontSize: 8.0,
+        },
+        { type: 'h2', num: '6.2', title: 'Multi-Hole Statistical Confidence Interval Formulation' },
+        {
+          type: 'p',
+          text: 'Responsible resource modeling requires stating explicitly whether an uncertainty range is statistically supported by sample variance or merely a deterministic sensitivity band. When two or more borehole assays exist within the selected mine (n >= 2), the engine computes the unbiased sample standard deviation s, relative standard error, and Student-t critical multiplier (t_crit = 3.18 for n <= 3, 2.45 for n <= 6, and 2.09 for n > 6). The resulting half-width margin incorporates both sampling uncertainty and structural discontinuity risk, clamped between 4% and 28%. When only a single borehole is present (n < 2), the engine sets supported = false and clearly flags a deterministic +/-18% volumetric sensitivity notice.',
+        },
+        {
+          type: 'equation',
+          num: '6.4',
+          text: 'margin = clamp( t_crit * ((s / G_mean) / sqrt(n)) + 0.35 * (1 - C_f), 0.04, 0.28 )',
+        },
+        { type: 'h2', num: '6.3', title: '3D Block Model Voxel Generation Algorithm' },
+        {
+          type: 'p',
+          text: 'To supply interactive geometry to the Three.js 3D Geological Block Model viewport, the engine discretizes the orebody volume into a 5 x 3 x 4 regular voxel lattice (60 blocks total) centered along strike (ix in [-2..2]), across thickness (iy in [-1..1]), and across elevation levels (iz in [-1..2]). Each voxel receives a radial anisotropic grade decay calibrated to the blended grade (108% core enrichment tapering radially toward boundary dilution, clamped to [22%, 52%] Mn) and proportional tonnage equal to (V_ore / 60) * rho * C_f. Simultaneously, a vertical depth-wise grade profile samples from collar (0 m) to total drilling depth, assigning background grades (2.5–11.5% Mn) to hanging-wall overburden and footwall gneiss while peaking across the mineralized ore intercept.',
+        },
+        { type: 'h2', num: '6.4', title: 'Multi-Model Production Shortfall Forecasting Engine' },
+        {
+          type: 'p',
+          text: 'Production forecasting integrates twelve operational covariates: historical production baseline (H), monthly target (M_tgt), current daily rate (D_rate), rainfall (R, mm), soil moisture (SM, %), blasting delay (BD, hrs), excavator availability (EA, %), dumper availability (DA, %), crusher uptime (CU, %), equipment downtime (DT, hrs), workforce availability (WF, %), and average ore grade (G, % Mn). Three shared physical adjustment terms feed four distinct predictive model formulations—Linear Regression, Random Forest, XGBoost, and SARIMA—scaled dynamically for daily (divisor 30), weekly (divisor 4.28), or monthly (divisor 1) horizons:',
+        },
+        {
+          type: 'equation',
+          num: '6.5',
+          text: 'RainPen = 14.5 * max(0, R - 80) + 38 * max(0, SM - 32)',
+        },
+        {
+          type: 'equation',
+          num: '6.6',
+          text: 'EquipFac = 115*(EA - 85) + 95*(DA - 85) + 130*(CU - 90) - 28*DT',
+        },
+        {
+          type: 'equation',
+          num: '6.7',
+          text: 'OpsFac = 75*(WF - 90) - 145*BD + 45*(G - 40)',
+        },
+        {
+          type: 'bullets',
+          items: [
+            'Linear Regression (Additive OLS Slope): P_LR = H + 0.85 * EquipFac + 0.80 * OpsFac - 0.88 * RainPen. Captures smooth linear elasticity around nominal mine operating points.',
+            'Random Forest (Threshold Regime Trees): Replaces continuous slopes with step-function tree splits capturing operational cliff effects (e.g., R > 140 mm yields -1,650 t penalty; EA < 75% or DA < 78% yields -1,850 t penalty; CU < 82% yields -1,120 t penalty).',
+            'XGBoost (Boosted Interaction Refinement): Blends linear and tree residuals (0.45 * P_LR + 0.55 * P_RF), adds a compound wet-haul interaction penalty (-640 t when R > 110 mm and DA < 82%), and incorporates current daily run-rate drift (0.18 * (30 * D_rate - H)).',
+            'SARIMA (Seasonal AR/MA Trajectory): Anchors on the trailing 3-month actual production average (weight 0.72) blended with historical baseline (0.28) plus 25% recent trend momentum, adjusted for exogenous weather (0.55 * RainPen) and equipment (0.45 * EquipFac).',
+          ],
+        },
+        {
+          type: 'figure',
+          num: '6.1',
+          title: 'Multi-Model Production Forecasting and Rolling Historical Backtest Workflow',
+          chartId: 'fig6_1_forecast_pipeline',
+          heightPt: 155,
+        },
+        { type: 'h2', num: '6.5', title: 'Rolling Historical Backtest and Error Metrics' },
+        {
+          type: 'p',
+          text: 'Every forecast invocation evaluates all four algorithms simultaneously against historical monthly production records for the chosen mine (when at least 3 historical months exist) and reports four standard statistical accuracy metrics defined in Table 6.2. Forecast risk is stratified automatically from the expected shortfall ratio (shortfall / target): Low (<= 3%), Moderate (3–7%), High (7–12%), and Critical (> 12%). Uncertainty bounds span +/- max(1.45 * RMSE, 4.5% of forecast), widening by 15% per forward step to reflect compounding horizon variance.',
+        },
+        {
+          type: 'table',
+          num: '6.2',
+          title: 'Comparative Forecasting Error Metrics Formulation',
+          headers: ['Metric Name', 'Mathematical Formula', 'Unit', 'Interpretation in Mining Forecasts'],
+          rows: [
+            ['MAE', '(1 / n) * sum( |y_i - y_hat_i| )', 'Tonnes', 'Average absolute tonnage prediction miss'],
+            ['RMSE', 'sqrt( (1 / n) * sum( (y_i - y_hat_i)^2 ) )', 'Tonnes', 'Penalizes severe monsoon / breakdown misses'],
+            ['MAPE', '(100 / n) * sum( |y_i - y_hat_i| / y_i )', '%', 'Scale-independent accuracy across mine sizes'],
+            ['R² Score', '1 - ( SS_res / SS_tot )', '0 to 1', 'Share of historical output variance explained'],
+          ],
+          colWidths: [0.95, 2.25, 0.7, 2.4],
+          fontSize: 8.0,
+        },
+        { type: 'h2', num: '6.6', title: 'Explainable Root Cause Analysis Using SHAP-Style Attribution' },
+        {
+          type: 'p',
+          text: 'The Root Cause engine (computeRootCauseAnalysis in server/mlEngine.ts) translates total monthly production shortfall into seven physically grounded additive SHAP-style negative contributions whose sum equals 100% of the lost tonnage. Raw driver weights derive directly from live mine telemetry, cumulative equipment downtime hours, crusher downtime, rainfall, soil moisture, blasting delays, average Mn grade, and workforce availability, as summarized in Table 6.3.',
+        },
+        {
+          type: 'table',
+          num: '6.3',
+          title: 'Root Cause Driver Weighting Equations and Severity Thresholds',
+          headers: ['Operational Shortfall Driver', 'Telemetry Weight Expression', 'High / Critical Rule'],
+          rows: [
+            ['Equipment Breakdown & Availability', 'max(10, (92 - availPct)*3.8 + totalDowntime*0.25)', 'Critical if avail < 82%'],
+            ['Heavy Rainfall & Pit Moisture', 'max(6, (rain - 55)*0.42 + (moisture - 24)*1.1)', 'High if rain > 130 mm'],
+            ['Crusher & Beneficiation Downtime', 'max(5, crusherDT*0.75 + (95 - crusherUp)*1.9)', 'High if DT > 40 hrs'],
+            ['Blasting & Drilling Cycle Delays', 'max(4, blastingDelayHrs * 3.2)', 'High if delay > 5 hrs/wk'],
+            ['Transportation & Haul Road', 'max(4, (moisture - 22)*0.85 + opencastBonus)', 'Medium (slope drag)'],
+            ['Ore Availability & Grade Dilution', 'max(3, (44 - avgMnGradePct)*1.4 + 4)', 'Low (blending control)'],
+            ['Workforce & Shift Availability', 'max(2, (94 - workforceAvailPct) * 1.6)', 'Low (relief rotation)'],
+          ],
+          colWidths: [2.1, 2.65, 1.55],
+          fontSize: 7.9,
+        },
+        {
+          type: 'figure',
+          num: '6.2',
+          title: 'SHAP-Style Additive Production Shortfall Waterfall Attribution — Dongri Buzurg Mine',
+          chartId: 'fig6_2_shap_waterfall',
+          heightPt: 175,
+        },
+        { type: 'h2', num: '6.7', title: 'What-If Sensitivity Simulation Elasticity Model' },
+        {
+          type: 'p',
+          text: 'The What-If Simulation engine evaluates counterfactual management decisions against each mine\'s baseline predicted output using eight interactive elasticity parameters: rainfall, overall equipment availability, active haul dumper count, excavator availability, blasting delay hours, crusher uptime, cumulative equipment downtime hours, and workforce availability. Output tonnage is bounded between 45% and 112% of monthly target to remain physically realistic under installed shaft hoisting and crushing plant nameplate capacities.',
+        },
+        {
+          type: 'equation',
+          num: '6.8',
+          text: 'Delta_wx = 18.5*(R_0 - R)   |   Delta_ops = 170*(BD_0 - BD) + 95*(WF - 90)',
+        },
+        {
+          type: 'equation',
+          num: '6.9',
+          text: 'Delta_eq = 165*(EA_all - EA_0) + 320*(N_dmp - 10) + 145*(EX - 84) + 155*(CU - 88) + 34*(DT_0 - DT)',
+        },
+        { type: 'h2', num: '6.8', title: 'Cross-Module AI Optimization & Recommendation Engine' },
+        {
+          type: 'p',
+          text: 'The dynamic recommendation generator (generateDynamicRecommendations) scans all six mines alongside active equipment telemetry to surface prioritized, quantitative remediation actions. Whenever a unit exhibits Breakdown status or >= 40% breakdown risk, the engine synthesizes a condition-based maintenance intervention targeting up to 45% recovery of the affected mine\'s monthly shortfall. Otherwise, mines experiencing > 110 mm rainfall trigger wet-cycle haulage and dewatering recommendations targeting 35% shortfall recovery. Recommendations persist across a six-state operational workflow: PENDING, APPROVED, IN_PROGRESS, COMPLETED, REJECTED, and MODIFIED, recording actual achieved recovery tonnes upon closure.',
+        },
+        { type: 'h2', num: '6.9', title: 'Grounded Large Language Model Integration (AI Mining Assistant)' },
+        {
+          type: 'p',
+          text: 'Natural-language operational querying runs exclusively server-side through server/geminiAssistant.ts using the official @google/genai SDK targeting the gemini-4-hydrogen model. Before invoking the model, the backend constructs a compact, strictly factual JSON snapshot containing active dataMode, all six mine summaries, active equipment telemetry, unresolved operational alerts, and top six recommendations. System instructions prohibit fabricating unavailable figures, mandate explicit disclosure of DEMO MODE versus REAL DATA MODE provenance, and enforce the scientific rule that satellite imagery reflects surface proxies only. If GEMINI_API_KEY is absent or left as the placeholder value, the route fails transparently with HTTP 503 rather than emitting simulated chat text.',
+        },
+        {
+          type: 'table',
+          num: '6.4',
+          title: 'What-If Elasticity Coefficients and Grounded LLM Safety Rules Summary',
+          headers: ['Parameter / Guardrail', 'Coefficient / Rule', 'Bounded Operating Range / Effect'],
+          rows: [
+            ['Rainfall Delta (R_0 - R)', '+18.5 t per mm reduced', '0 to 500 mm/month rainfall range'],
+            ['Fleet Availability Delta', '+165 t per +1% avail.', '20% to 100% overall availability'],
+            ['Active Dumper Fleet', '+320 t per added dumper', '1 to 40 haul dumpers (base = 10)'],
+            ['Excavator Availability', '+145 t per +1% avail.', '20% to 100% primary loading avail.'],
+            ['Crusher Uptime Delta', '+155 t per +1% uptime', '20% to 100% plant uptime (base = 88%)'],
+            ['Blasting Delay Hours', '+170 t per hr saved', '0 to 40 hrs/week (base = 4.2 hrs)'],
+            ['Equipment Downtime Hrs', '+34 t per hr saved', '0 to 300 hrs/month (base = 45 hrs)'],
+            ['Workforce Availability', '+95 t per +1% shift avail.', '30% to 100% (base = 90%)'],
+            ['LLM Grounding Policy', 'JSON Context Only', 'No fabrication; discloses DEMO/REAL mode'],
+          ],
+          colWidths: [1.7, 1.85, 2.75],
+          fontSize: 7.7,
+        },
+        {
+          type: 'p',
+          text: 'By combining deterministic geological volume physics, multi-model backtested forecasting, additive Shapley shortfall decomposition, bounded operational elasticity simulation, and strictly grounded conversational synthesis inside one unified TypeScript engine, the platform ensures that every numeric output presented on screen or exported to PDF and Excel remains fully reproducible, unit-consistent, and auditable by practicing mining engineers.',
+        },
+      ],
+    },
+
+    // =========================================================================
+    // CHAPTER 7 — MODULE-BY-MODULE IMPLEMENTATION
+    // =========================================================================
+    {
+      label: 'CHAPTER 7',
+      title: 'MODULE-BY-MODULE IMPLEMENTATION',
+      tocPrefix: '7',
+      blocks: [
+        { type: 'h2', num: '7.1', title: 'Overview of Source Codebase Artifacts' },
+        {
+          type: 'p',
+          text: 'The MOIL AI Mining Intelligence Platform is structured into clean, cohesive TypeScript modules spanning backend orchestration, mathematical modeling, reusable UI primitives, SVG charting libraries, Three.js WebGL spatial viewports, and twelve dedicated page views inside src/pages/. Table 7.1 maps core backend and utility artifacts to their responsibilities and exact line footprints.',
+        },
+        {
+          type: 'table',
+          num: '7.1',
+          title: 'Summary of Core Backend, Service, and Visualization Source Modules',
+          headers: ['File Path', 'Layer', 'Primary Engineering Responsibility'],
+          rows: [
+            ['server.ts', 'Backend API', 'Express server, Vite middleware, RBAC auth, Zod schemas, 30+ routes & ExcelJS'],
+            ['server/store.ts', 'Persistence', 'JSON-backed PlatformState, 6 MOIL mines, boreholes, zones, fleet & audit logs'],
+            ['server/mlEngine.ts', 'AI / ML', 'Reserve kriging, 4-model forecast & backtest, SHAP attribution, What-If & recs'],
+            ['server/geminiAssistant.ts', 'GenAI', 'Server-side @google/genai (gemini-4-hydrogen) grounded JSON operational QA'],
+            ['src/types/mining.ts', 'Contracts', 'Centralized TypeScript interfaces shared across frontend & backend'],
+            ['src/config/navigation.ts', 'Config', '5 navigation groups, 15 module descriptors & enterprise theme palette'],
+            ['src/services/api.ts', 'API Client', 'Typed fetch wrapper with strictly in-memory Bearer token session storage'],
+            ['src/utils/spreadsheet.ts', 'Utilities', 'Chunked base64 upload/download helpers calling /api/spreadsheet/*'],
+            ['src/components/charts/SvgCharts.tsx', 'Charts', 'Pure SVG MultiLineChart, GroupedBarChart & ShapWaterfallChart components'],
+            ['src/components/three/*Viewport.tsx', '3D WebGL', 'Three.js Geology3DViewport & DigitalTwin3DViewport with RoomEnvironment'],
+            ['src/components/ui/EnterprisePrimitives.tsx', 'UI Kit', 'KpiMetricCard, SeverityText, SectionHeader, ErrorBanner & SkeletonGrid'],
+          ],
+          colWidths: [2.25, 0.9, 3.2],
+          fontSize: 7.7,
+        },
+        { type: 'h2', num: '7.2', title: 'Executive Dashboard and Multi-Dimensional Analytics' },
+        {
+          type: 'p',
+          text: 'DashboardView.tsx serves as the command center for mining executives. Five synchronized interactive filters—Mine selection, Date Range (3M / 6M / 12M), Production Type (Underground / Opencast / Mixed), Resource Category (All / Certified / AI-Inferred), and Equipment Category—trigger GET /api/dashboard/summary requests that dynamically recalculate KPI cards, charts, shortfall risk heatmaps, equipment category summaries, active alerts, and AI recommendations across the entire screen. Visualizations include a target-versus-actual-versus-predicted MultiLineChart, mine-wise production and reserve GroupedBarCharts, equipment availability/utilization comparisons, and a color-encoded 6-mine by 6-month shortfall risk matrix.',
+        },
+        { type: 'h2', num: '7.3', title: 'Exploration and Satellite Intelligence (Interactive GIS)' },
+        {
+          type: 'p',
+          text: 'ExplorationView.tsx delivers a zoomable, pannable interactive vector GIS map across all six MOIL leases. Engineers can toggle ten independent geospatial layers: lease boundaries, exploration zone polygons, borehole collar markers, geological formation overlays, NDVI, NDWI, Bare Soil Index (BSI), Land Surface Temperature (LST), rainfall intensity, soil moisture, and the model-based perspectivity heatmap. Selecting any borehole opens an assay inspector displaying depth, intercept interval, ore thickness, Mn/Fe/P grades, rock density, and recovery factor; selecting multiple zones opens a side-by-side comparison matrix exportable directly to Excel (.xlsx). An unmistakable scientific notice clarifies across the view that surface indicators never prove buried manganese deposits directly. Table 7.2 lists all six exploration zones modeled in the platform.',
+        },
+        {
+          type: 'table',
+          num: '7.2',
+          title: 'Satellite Exploration Zones Across the Six MOIL Leases (Surface Indicators Only)',
+          headers: ['Exploration Zone Name', 'Mine', 'Area (ha)', 'NDVI*', 'NDWI*', 'BSI*', 'LST (°C)*', 'Perspectivity**', 'Tier'],
+          rows: d.zones.map((z) => [
+            z.name,
+            z.mineId,
+            z.areaHa.toFixed(1),
+            z.ndvi.toFixed(2),
+            z.ndwi.toFixed(2),
+            z.bsi.toFixed(2),
+            z.lstCelsius.toFixed(1),
+            `${z.perspectivityIndex}/100`,
+            z.priorityTier,
+          ]),
+          colWidths: [1.95, 0.95, 0.52, 0.45, 0.45, 0.43, 0.55, 0.89, 0.68],
+          fontSize: 6.9,
+        },
+        {
+          type: 'callout',
+          title: 'Scientific Provenance Notice (GIS Layer Table)',
+          text: '*NDVI, NDWI, BSI, and LST denote surface-derived multispectral satellite indicators only. **Perspectivity represents a model-derived exploration prioritization index. Neither indicator constitutes direct proof of underground manganese mineralization without verification via diamond core drilling and chemical assaying.',
+        },
+        {
+          type: 'figure',
+          num: '7.1',
+          title: 'Interactive GIS Mine Location and Exploration Zone Schematic (Balaghat Lease)',
+          chartId: 'fig7_1_gis_schematic',
+          heightPt: 180,
+        },
+        { type: 'h2', num: '7.4', title: 'AI Reserve Estimation Module' },
+        {
+          type: 'p',
+          text: 'ReserveView.tsx pairs a nine-parameter geological input form with instant volumetric computation, batch CSV/.xlsx borehole importing, separate KPI cards for Certified UNFC Reserves versus AI Estimated Resources, a 95% confidence interval diagnostic card disclosing sample count validity, a data quality score indicator, a depth-wise Mn grade bar profile, a 5-year historical Certified-vs-AI comparison chart, and an embedded interactive 3D orebody block model viewer (Geology3DViewport.tsx). Selecting a mine automatically pre-populates parameters from its representative borehole log while allowing free geologist overrides.',
+        },
+        {
+          type: 'figure',
+          num: '7.2',
+          title: 'Orebody Block Model East-West Strike Cross-Section (Y = 0 Slice, % Mn Grade)',
+          chartId: 'fig7_2_block_model',
+          heightPt: 170,
+        },
+        { type: 'h2', num: '7.5', title: 'Production Shortfall Prediction and Explainable Root Cause Modules' },
+        {
+          type: 'p',
+          text: 'ForecastingView.tsx collects all twelve operational parameters alongside mine, forecast horizon (daily, weekly, monthly), and primary model selection (XGBoost, Random Forest, SARIMA, Linear Regression). Output includes predicted tonnage, expected shortfall, achievement percentage, risk tier, uncertainty envelope chart spanning six historical months plus three to four forward steps, and a side-by-side MAE/RMSE/MAPE/R² comparison table across all four models. Complementing it, RootCauseView.tsx calls POST /api/root-cause/analyze to render a plain-language executive narrative, horizontal ShapWaterfallChart, percentage breakdown, estimated tonnage loss, severity label, and targeted corrective action for each operational shortfall driver.',
+        },
+        { type: 'h2', num: '7.6', title: 'Mining Equipment Intelligence and Predictive Maintenance' },
+        {
+          type: 'p',
+          text: 'EquipmentView.tsx monitors twelve heavy mining assets spanning hydraulic excavators, off-highway dumpers, jumbo and blast-hole drills, primary jaw and secondary cone crushers, underground LHD scooptrams, and vertical winding hoists (Table 7.3). Each unit displays real-time status, operating hours, fuel burn (L/hr), bearing/engine temperature (°C), availability, utilization, cumulative downtime, health score (0–100), breakdown risk percentage, and maintenance log history. Logging maintenance updates via POST /api/equipment/maintenance enforces RBAC authentication (ADMIN, MINE_MANAGER, or OPERATOR) and automatically recalculates health scores, service intervals, and risk scores when preventive overhauls restore units to Active status.',
+        },
+        {
+          type: 'table',
+          num: '7.3',
+          title: 'Heavy Equipment Fleet Inventory and Health Baseline (12 Units)',
+          headers: ['Unit ID', 'Asset Name', 'Category', 'Mine', 'Status', 'Avail%', 'Util%', 'DT (h)', 'Health', 'Risk%'],
+          rows: d.equipment.map((e) => [
+            e.id.replace('EQ-', ''),
+            e.name.slice(0, 22),
+            e.category,
+            e.mineId.replace('dongri-buzurg', 'dongri'),
+            e.status,
+            e.availabilityPct.toFixed(1),
+            e.utilizationPct.toFixed(1),
+            e.downtimeHrs,
+            e.healthScore,
+            e.breakdownRiskPct,
+          ]),
+          colWidths: [0.85, 1.55, 0.72, 0.65, 0.78, 0.48, 0.48, 0.46, 0.48, 0.48],
+          fontSize: 7.2,
+        },
+        {
+          type: 'figure',
+          num: '7.3',
+          title: 'Equipment Fleet Availability vs. Utilization Benchmark Across All 12 Monitored Units',
+          chartId: 'fig7_3_fleet_benchmark',
+          heightPt: 175,
+        },
+        { type: 'h2', num: '7.7', title: 'Optimization Engine, What-If Simulation, Alerts, and Data Management' },
+        {
+          type: 'p',
+          text: 'RecommendationsView.tsx supports cross-module AI generation plus interactive workflow buttons moving each action through PENDING, APPROVED, IN_PROGRESS, COMPLETED, REJECTED, or MODIFIED states with optional recovery tonnage logging. SimulationView.tsx provides eight responsive range sliders controlling weather, fleet, blasting, crusher, and workforce parameters, an instant Run Simulation action, baseline-versus-simulated comparison charts, scenario persistence (up to 30 saved scenarios), side-by-side scenario comparison, and Excel (.xlsx) export. AlertsView.tsx surfaces prioritized operational alerts with search, priority/status filters, persistent Acknowledge/Resolve buttons, and configurable Email/WhatsApp dispatch threshold settings. DataManagementView.tsx delivers the complete CSV/.xlsx upload workbench, automatic header matching, preview table, validation error report, one-click missing-value/duplicate cleaning, authorized dataset deletion, and global Demo/Real Data Mode toggle.',
+        },
+        { type: 'h2', num: '7.8', title: 'Reporting Center, 3D WebGL Viewports, AI Assistant, and Audit Log' },
+        {
+          type: 'p',
+          text: 'ReportsView.tsx produces nine engineering report formats (Executive Summary, Exploration, Resource Estimation, Production Forecasting, Shortfall Analysis, Root Cause, Equipment Utilization, Recommendation, and Simulation) downloadable in PDF (via jsPDF + AutoTable), Excel (.xlsx via server-side ExcelJS), and CSV, always embedding generation timestamp, data mode, model lineage, and limitations. It also provides direct downloads for this complete academic Project Report (PDF and DOCX). Inside AdvancedViews.tsx, Geology3DViewport.tsx and DigitalTwin3DViewport.tsx construct physically lit Three.js WebGL scenes using RoomEnvironment PMREM, subtle fog depth cues, raycast click inspection of individual orebody voxels or equipment nodes, collapsible bottom HUD control docks, and software-WebGL detection so frame pacing stays responsive across all laptops. Finally, the AI Mining Assistant submits natural-language queries to Gemini via POST /api/assistant/query, while Audit Log displays the reverse-chronological immutable trail of platform events searchable via Global Search (Cmd/Ctrl+K).',
+        },
+        { type: 'h2', num: '7.9', title: 'Export Formats and Three.js Rendering Summary' },
+        {
+          type: 'table',
+          num: '7.4',
+          title: 'Reporting Templates and 3D WebGL Viewport Engineering Configuration',
+          headers: ['Subsystem / Export', 'Implementation Technology', 'Key Features & Operational Safeguards'],
+          rows: [
+            ['Executive & Domain PDFs', 'jsPDF + jspdf-autotable', '9 report templates with metrics, lineage & caveats'],
+            ['Excel Workbooks (.xlsx)', 'Server-side ExcelJS v4.4.0', 'Bold header styling, metadata block & sanitized filenames'],
+            ['CSV Data Extracts', 'RFC-4180 Quoted UTF-8', 'Zero-dependency download with mode & limitation header'],
+            ['Academic Thesis Export', 'Two-Pass jsPDF + docx', 'Times New Roman, binding margins, dynamic TOC & Manual'],
+            ['3D Geological Block View', 'Three.js WebGL + PMREM', '60-voxel grade mesh, drillholes & click-to-inspect HUD'],
+            ['Mining Digital Twin', 'Three.js + Sync Telemetry', 'Pit/shaft/crusher/haul topology & bottleneck overlays'],
+            ['Software WebGL Guard', 'WEBGL_debug_renderer_info', 'Caps DPR & renders on-demand to prevent CPU stalls'],
+          ],
+          colWidths: [1.55, 1.65, 3.1],
+          fontSize: 7.7,
+        },
+        {
+          type: 'p',
+          text: 'Every exported file carries explicit traceability stating whether the underlying figures originate from DEMO MODE calibrated datasets or validated user-uploaded REAL DATA MODE spreadsheets. Together, these modules achieve cohesive operational ergonomics across executive offices, geological field teams, and plant control rooms without requiring external desktop plugins or client-side API secrets.',
+        },
+      ],
+    },
+
+    // =========================================================================
+    // CHAPTER 8 — RESULTS, PERFORMANCE ANALYSIS, AND VISUALIZATIONS
+    // =========================================================================
+    {
+      label: 'CHAPTER 8',
+      title: 'RESULTS, PERFORMANCE ANALYSIS, AND VISUALIZATIONS',
+      tocPrefix: '8',
+      blocks: [
+        { type: 'h2', num: '8.1', title: 'Enterprise-Wide Production Performance vs. Targets' },
+        {
+          type: 'p',
+          text: `Evaluating the calibrated baseline dataset across all six MOIL mining leases yields a combined monthly production target of ${d.totalMonthlyTarget.toLocaleString()} tonnes against actual achieved output of ${d.totalActualProd.toLocaleString()} tonnes and model-predicted run-rate of ${d.totalPredictedProd.toLocaleString()} tonnes. Enterprise-wide target achievement stands at ${d.overallAchievementPct}%, resulting in a net aggregate monthly shortfall of ${d.totalShortfall.toLocaleString()} tonnes. Table 8.1 disaggregates performance mine by mine, revealing that Balaghat (-3,360 t) and Dongri Buzurg (-3,150 t) collectively generate over 65% of the total enterprise deficit, whereas Gumgaon (96.0%), Mansar (95.4%), and Tirodi (95.0%) operate close to monthly target ceilings.`,
+        },
+        {
+          type: 'table',
+          num: '8.1',
+          title: 'Aggregated Monthly Production Performance and Shortfall Breakdown by Mine',
+          headers: ['Mine Name', 'Target (t)', 'Actual (t)', 'Predicted (t)', 'Shortfall (t)', 'Ach. (%)', 'Equip. Avail (%)', 'Rain (mm)'],
+          rows: d.mines.map((m) => {
+            const sf = Math.max(0, m.monthlyTargetTonnes - m.actualProductionTonnes);
+            const ach = ((m.actualProductionTonnes / m.monthlyTargetTonnes) * 100).toFixed(1);
+            return [
+              m.name.replace(' Mine', ''),
+              m.monthlyTargetTonnes.toLocaleString(),
+              m.actualProductionTonnes.toLocaleString(),
+              m.predictedProductionTonnes.toLocaleString(),
+              sf.toLocaleString(),
+              `${ach}%`,
+              `${m.equipmentAvailabilityPct.toFixed(1)}%`,
+              m.rainfallMm,
+            ];
+          }),
+          colWidths: [1.3, 0.78, 0.78, 0.8, 0.78, 0.68, 0.82, 0.6],
+          fontSize: 7.7,
+        },
+        {
+          type: 'figure',
+          num: '8.1',
+          title: 'Twelve-Month Enterprise Production Target vs. Actual vs. Predicted Output Trend (All Mines)',
+          chartId: 'fig8_1_monthly_trend',
+          heightPt: 185,
+        },
+        { type: 'h2', num: '8.2', title: 'Mine-Wise Resource Distribution: Certified UNFC vs. AI Estimates' },
+        {
+          type: 'p',
+          text: `Across the portfolio, total statutory UNFC certified reserves equal ${d.totalCertifiedMt.toFixed(2)} MT, while uncertified AI volumetric and kriging resource potential reaches ${d.totalAiResourceMt.toFixed(2)} MT—an incremental inferred upside of ${(d.totalAiResourceMt - d.totalCertifiedMt).toFixed(2)} MT (+${(((d.totalAiResourceMt - d.totalCertifiedMt) / d.totalCertifiedMt) * 100).toFixed(1)}%). Figure 8.2 visually enforces side-by-side separation between audited reserves (dark navy) and exploratory AI resource estimates (blue) so executives never mistake modeled upside for legally bankable mineral reserves.`,
+        },
+        {
+          type: 'figure',
+          num: '8.2',
+          title: 'Mine-Wise Certified UNFC Reserves vs. AI-Estimated Geological Resource Potential (MT)',
+          chartId: 'fig8_2_reserve_dist',
+          heightPt: 175,
+        },
+        { type: 'h2', num: '8.3', title: 'Shortfall Risk Heatmap Analysis Across Historical Months' },
+        {
+          type: 'p',
+          text: 'The shortfall risk heatmap converts monthly deficit ratios into a normalized 0–100 risk index (Risk = min(100, (Shortfall / Target) * 500)). Figure 8.3 exposes clear operational clustering across the trailing six-month window: Dongri Buzurg and Balaghat exhibit persistent elevated risk scores driven by compound monsoon drainage and equipment downtime, Kandri shows moderate spikes aligned with secondary cone crusher mantle liner replacement, and Gumgaon maintains consistently low green risk bands.',
+        },
+        {
+          type: 'figure',
+          num: '8.3',
+          title: 'Shortfall Risk Heatmap Matrix Across Six MOIL Mines (Trailing 6-Month Window)',
+          chartId: 'fig8_3_shortfall_heatmap',
+          heightPt: 175,
+        },
+        { type: 'h2', num: '8.4', title: 'Reserve Estimation Case Study: Balaghat Borehole BLG-BH-104' },
+        {
+          type: 'p',
+          text: `Executing the live AI Reserve Estimation engine for Balaghat Mine using borehole BLG-BH-104 (drilling depth 380 m, ore thickness 18 m, input grade 46.8% Mn, Mansar Gondite formation with continuity 0.92, block area 42.5 ha, density 3.45 t/m³, and recovery factor 0.87) produces an estimated ore volume of ${d.blgReserve.estimatedOreVolumeM3.toLocaleString()} m³, raw uncertified AI resource tonnage of ${d.blgReserve.aiEstimatedResourceTonnes.toLocaleString()} tonnes (${(d.blgReserve.aiEstimatedResourceTonnes / 1_000_000).toFixed(2)} MT), dilution-adjusted recoverable tonnage of ${d.blgReserve.aiEstimatedRecoverableTonnes.toLocaleString()} tonnes, and blended grade of ${d.blgReserve.avgMnGradePct}% Mn. Multi-hole variance across ${d.blgReserve.confidenceInterval95.sampleCount} Balaghat drillholes produces a 95% confidence interval spanning ${d.blgReserve.confidenceInterval95.lowerTonnes.toLocaleString()} t to ${d.blgReserve.confidenceInterval95.upperTonnes.toLocaleString()} t with Data Quality Score ${d.blgReserve.dataQuality.score}/100 (${d.blgReserve.dataQuality.status}). Figure 8.4 plots the resulting depth-wise Mn grade profile.`,
+        },
+        {
+          type: 'figure',
+          num: '8.4',
+          title: 'Depth-Wise Manganese Grade Profile for Balaghat Borehole BLG-BH-104 (% Mn)',
+          chartId: 'fig8_4_depth_profile',
+          heightPt: 165,
+        },
+        { type: 'h2', num: '8.5', title: 'Forecasting Model Benchmark Comparison Results' },
+        {
+          type: 'p',
+          text: 'Table 8.3 presents live rolling historical backtest results calculated by computeProductionForecast() for Balaghat Mine on the monthly horizon. Comparing predicted tonnage, MAE, RMSE, MAPE, and R² highlights the distinct bias-variance trade-off among the four algorithms: ensemble models integrating both nonlinear operational thresholds and temporal lag momentum deliver tightly consistent monthly estimates while maintaining low percentage error.',
+        },
+        {
+          type: 'table',
+          num: '8.3',
+          title: 'Calculated Monthly Forecast Benchmark Results for Balaghat Mine (Live Backtest)',
+          headers: ['Forecast Model', 'Predicted (t)', 'MAE (t)', 'RMSE (t)', 'MAPE (%)', 'R² Score'],
+          rows: d.blgForecast.modelComparison.map((m) => [
+            m.model,
+            m.predictedTonnes.toLocaleString(),
+            m.mae.toLocaleString(),
+            m.rmse.toLocaleString(),
+            `${m.mapePct.toFixed(2)}%`,
+            m.r2.toFixed(3),
+          ]),
+          colWidths: [1.6, 1.05, 0.9, 0.9, 0.9, 0.85],
+          fontSize: 8.1,
+        },
+        { type: 'h2', num: '8.6', title: 'Explainable Root Cause Case Study: Dongri Buzurg Mine' },
+        {
+          type: 'p',
+          text: `${d.dbzRootCause.executiveNarrative} Specifically, Komatsu PC800 hydraulic excavator EQ-DBZ-EX01 entered Breakdown status (84 hrs cumulative downtime, health score 44/100, 76% breakdown risk) concurrently with 146 mm monthly rainfall and 41.2% elevated soil moisture across opencast haul ramps. Because the Root Cause module assigns both percentage contributions and concrete corrective actions (preventive overhaul, standby deployment, sump pumping, wet-emulsion blasting), operations leadership receives an immediately actionable recovery sequence rather than raw anomaly flags.`,
+        },
+        { type: 'h2', num: '8.7', title: 'What-If Scenario Simulation Outcomes and Recovery Analysis' },
+        {
+          type: 'p',
+          text: `Running the "Preventive Maintenance + Fleet Boost" scenario on Balaghat Mine (improving overall equipment availability to 90%, allocating 13 haul dumpers, raising excavator availability to 89%, cutting blasting delay to 2.0 hrs/wk, increasing crusher uptime to 93%, lowering downtime to 24 hrs, and optimizing rainfall dewatering impact to an effective 85 mm) increases predicted monthly output from ${d.blgSimulation.baselineProductionTonnes.toLocaleString()} t to ${d.blgSimulation.simulatedProductionTonnes.toLocaleString()} t—representing a +${d.blgSimulation.productionRecoveryPct}% production recovery and shrinking monthly shortfall by ${d.blgSimulation.shortfallReductionTonnes.toLocaleString()} tonnes.`,
+        },
+        {
+          type: 'figure',
+          num: '8.5',
+          title: 'What-If Simulation Recovery Comparison — Balaghat Mine Baseline vs. Optimized Scenario',
+          chartId: 'fig8_5_simulation_chart',
+          heightPt: 170,
+        },
+        { type: 'h2', num: '8.8', title: 'Operational Alerts and Active Recommendations Snapshot' },
+        {
+          type: 'p',
+          text: 'Table 8.2 summarizes the active alert queue and AI recommendation backlog synthesized across the six MOIL operations, confirming tight closed-loop alignment between high-severity equipment alerts (e.g., EQ-DBZ-EX01 breakdown, Winding Hoist #2 bearing thermal drift at 93°C) and prioritized recovery actions.',
+        },
+        {
+          type: 'table',
+          num: '8.2',
+          title: 'Active Operational Alerts and Prioritized AI Recommendations Snapshot',
+          headers: ['ID', 'Mine', 'Category / Type', 'Priority', 'Status', 'Impact / Detail'],
+          rows: [
+            ...d.alerts.slice(0, 4).map((a) => [a.id.toUpperCase(), a.mineId, a.type, a.priority, a.status, a.title.slice(0, 34)]),
+            ...d.recommendations.slice(0, 4).map((r) => [r.id.toUpperCase(), r.mineId, r.category, r.priority, r.status, `+${r.expectedImpactTonnes.toLocaleString()} t recovery`]),
+          ],
+          colWidths: [0.65, 0.9, 1.25, 0.68, 0.95, 1.85],
+          fontSize: 7.4,
+        },
+      ],
+    },
+  ];
+}

@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { FileDown, FilePlus2 } from 'lucide-react';
+import { FileDown, FilePlus2, FileText } from 'lucide-react';
 import { exportToExcelFile } from '../utils/spreadsheet';
 import { jsPDF } from 'jspdf';
 import autoTable from 'jspdf-autotable';
@@ -123,6 +123,40 @@ export function ReportsView({ refreshTrigger }: { refreshTrigger: number }) {
         title="Reporting & Export Center"
         subtitle="Generate branded PDF, Excel & CSV engineering reports with model lineage, data source mode & limitations"
       />
+
+      <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+        <div className="flex items-start gap-3">
+          <div className="p-2 rounded-md bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 shrink-0">
+            <FileText className="w-5 h-5" />
+          </div>
+          <div>
+            <h3 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
+              Complete Project Report / Thesis (70 Pages)
+            </h3>
+            <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+              Times New Roman (14/13/12 pt), justified text, 1.5/2.0 spacing, 1.5&quot; left binding margin, centered pagination, 20 figures, 34 tables, indexed TOC, and Appendix A User Manual.
+            </p>
+          </div>
+        </div>
+        <div className="flex flex-wrap items-center gap-2 shrink-0">
+          <a
+            href="/MOIL_AI_Mining_Project_Report.pdf"
+            download="MOIL_AI_Mining_Project_Report.pdf"
+            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-md text-xs font-medium bg-slate-900 dark:bg-amber-600 text-white hover:bg-slate-800 dark:hover:bg-amber-500 whitespace-nowrap"
+          >
+            <FileDown className="w-3.5 h-3.5" />
+            Download PDF (70 pp)
+          </a>
+          <a
+            href="/MOIL_AI_Mining_Project_Report.docx"
+            download="MOIL_AI_Mining_Project_Report.docx"
+            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-md text-xs font-medium border border-slate-300 dark:border-slate-700 text-slate-800 dark:text-slate-100 hover:bg-slate-50 dark:hover:bg-slate-800 whitespace-nowrap"
+          >
+            <FileDown className="w-3.5 h-3.5" />
+            Download Word (.docx)
+          </a>
+        </div>
+      </div>
 
       {error && <ErrorBanner message={error} />}
 
